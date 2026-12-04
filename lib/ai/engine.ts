@@ -535,7 +535,7 @@ export async function chat(input: { user: AiUser; conversationId: string | null;
         if (Number(r.places) > 0 || String(data.schedule) === "1" || data.zone || data.zones || data.geofences || /\d/.test(String(r.schedules ?? ""))) return "has a schedule or zone";
         return null;
       };
-      const has = new Set(theirs.filter((r) => wa(r) && !keepReason(r)).map((r) => JSON.stringify(kindOf(r))));
+      const has = new Set(theirs.filter((r) => wa(r) && keepReason(r) !== "has a schedule or zone").map((r) => JSON.stringify(kindOf(r))));
       const candidates = mine.filter((r) => wa(r) && kindOf(r));
       const moving = candidates.filter((r) => !keepReason(r));
       const kept = candidates.filter((r) => keepReason(r)).map((r) => `${r.name} (${keepReason(r)})`);
