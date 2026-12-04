@@ -48,11 +48,9 @@ export async function scopedAccount(deviceId: number, users: number[] | null): P
 }
 
 const ourHook = (input: unknown) => typeof input === "string" && input.includes("/api/gpswox/alert?");
-async function alertHook(userId: number): Promise<string> {
-  const { alertKey } = await import("../wa");
-  const { appUrl } = await import("../config");
-  return `${appUrl()}/api/gpswox/alert?u=${userId}&k=${alertKey(userId)}`;
-}
+type Notes = Record<string, { active?: string | number; input?: string }>;
+// WhatsApp = track's "Notificación WhatsApp" option (older alerts used a webhook to GPS Link).
+const sendsWhatsApp = (n: Notes) => String(n.whatsapp?.active) === "1" || (String(n.webhook?.active) === "1" && ourHook(n.webhook?.input));
 
 // Admin tools: the owner sees and changes every account; a white label only its own clients.
 export function manageTools(scope: Scope, users: number[] | null, actorId: number, message: string): Record<string, Tool> {
@@ -140,8 +138,7 @@ export function manageTools(scope: Scope, users: number[] | null, actorId: numbe
         );
         return {
           alerts: rows.map((r) => {
-            const hook = (JSON.parse(String(r.notifications || "{}")) as { webhook?: { active?: string; input?: string } }).webhook;
-            return { alert_id: r.id, name: r.name, type: r.type, active: !!r.active, sends_to_whatsapp: hook?.active === "1" && ourHook(hook.input), account: r.email };
+            return { alert_id: r.id, name: r.name, type: r.type, active: !!r.active, sends_to_whatsapp: sendsWhatsApp(JSON.parse(String(r.notifications || "{}")) as Notes), account: r.email };
           }),
         };
       });
@@ -153,18 +150,19 @@ export function manageTools(scope: Scope, users: number[] | null, actorId: numbe
         return rows[0] ?? null;
       });
       if (!row) return { error: "Alert not found among your clients' alerts" };
-      const notes = JSON.parse(String(row.notifications || "{}")) as Record<string, { active?: string; input?: string }>;
+      const notes = JSON.parse(String(row.notifications || "{}")) as Notes;
       const asked = { active: typeof active === "boolean" ? active : null, whatsapp: typeof whatsapp === "boolean" ? whatsapp : null };
       if (asked.active === null && asked.whatsapp === null) return { error: "Say what to change: turn it on/off or send it to WhatsApp" };
-      if (asked.whatsapp && notes.webhook?.active === "1" && notes.webhook.input && !ourHook(notes.webhook.input)) return { error: "This alert already sends to another service; create a new alert with create_alert instead of changing it" };
       const describe = (c: typeof asked) => [c.active === null ? "" : c.active ? "turn it on" : "turn it off", c.whatsapp === null ? "" : c.whatsapp ? "send it to the client's WhatsApp" : "stop sending it to WhatsApp"].filter(Boolean).join(" and ");
       const ok = approvedPayload(actorId, `alert:${row.id}`, message, asked);
       if (!ok) return needsConfirmation(`Alert ${row.id} "${row.name}": ${describe(asked)}`);
       const changes = describe(ok);
       active = ok.active ?? undefined;
       whatsapp = ok.whatsapp ?? undefined;
-      if (whatsapp === true) notes.webhook = { active: "1", input: await alertHook(Number(row.user_id)) };
-      if (whatsapp === false && ourHook(notes.webhook?.input)) notes.webhook = { active: "0" };
+      if (typeof whatsapp === "boolean") {
+        notes.whatsapp = { active: whatsapp ? "1" : "0" };
+        if (ourHook(notes.webhook?.input)) notes.webhook = { active: "0" };
+      }
       await withGpswoxDb((conn) => conn.query("UPDATE alerts SET active = ?, notifications = ? WHERE id = ?", [typeof active === "boolean" ? Number(active) : Number(row.active), JSON.stringify(notes), row.id]));
       return { status: "updated", alert: row.name, changes };
     },

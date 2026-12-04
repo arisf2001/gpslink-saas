@@ -189,13 +189,13 @@ const ALERT_PARAMS: Record<AlertKind, Record<string, string>> = {
   sos: { type: "sos" },
 };
 
-// A GPSWOX alert for one vehicle: app push + a webhook so GPS Link also sends it to the customer's WhatsApp.
-export async function addAlert(hash: string, deviceId: number, kind: AlertKind, name: string, value: number, webhook: string): Promise<{ ok: boolean; error?: string }> {
+// The alert goes to the app and, through track's "Notificación WhatsApp" option, to the account's WhatsApp.
+export async function addAlert(hash: string, deviceId: number, kind: AlertKind, name: string, value: number): Promise<{ ok: boolean; error?: string }> {
   if (isMock()) return { ok: true };
   const params: Record<string, string> = {
     name, ...ALERT_PARAMS[kind], "devices[0]": String(deviceId), schedule: "0", zone: "0",
     "notifications[push][active]": "1", "notifications[sound][active]": "1", "notifications[popup][active]": "1", "notifications[popup][input]": "10",
-    "notifications[webhook][active]": "1", "notifications[webhook][input]": webhook,
+    "notifications[whatsapp][active]": "1",
   };
   if (kind === "overspeed") params.overspeed = String(value);
   if (kind === "stop") params.stop_duration = String(value);
