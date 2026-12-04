@@ -509,7 +509,8 @@ export async function chat(input: { user: AiUser; conversationId: string | null;
       const hash = client ? await userApiHash(client).catch(() => null) : null;
       if (!client || !hash) return { error: "This vehicle has no active client account besides his" };
       const [mine, theirs] = await withGpswoxDb(async (conn) => {
-        const q = `SELECT a.id, a.type, a.name, a.data, a.notifications, a.schedules, a.for_all_user_devices, (SELECT COUNT(*) FROM alert_device x WHERE x.alert_id = a.id) AS devices
+        const q = `SELECT a.id, a.type, a.name, a.data, a.notifications, a.schedules, a.for_all_user_devices, (SELECT COUNT(*) FROM alert_device x WHERE x.alert_id = a.id) AS devices,
+            (SELECT COUNT(*) FROM alert_geofence g WHERE g.alert_id = a.id) + (SELECT COUNT(*) FROM alert_zone z WHERE z.alert_id = a.id) + (SELECT COUNT(*) FROM alert_poi o WHERE o.alert_id = a.id) AS places
           FROM alerts a WHERE a.user_id = ? AND a.active = 1 AND (a.id IN (SELECT alert_id FROM alert_device WHERE device_id = ?) OR a.for_all_user_devices = 1) ORDER BY a.id`;
         const [a] = await conn.query<RowDataPacket[]>(q, [user.userId, v.id]);
         const [b] = await conn.query<RowDataPacket[]>(q, [client, v.id]);
@@ -531,7 +532,7 @@ export async function chat(input: { user: AiUser; conversationId: string | null;
         const data = JSON.parse(String(r.data || "{}")) as Record<string, unknown>;
         if (Number(r.for_all_user_devices) === 1) return "covers his whole fleet";
         if (Number(r.devices) > 1) return "also covers other vehicles";
-        if (String(data.schedule) === "1" || data.zone || data.zones || data.geofences || /\d/.test(String(r.schedules ?? ""))) return "has a schedule or zone";
+        if (Number(r.places) > 0 || String(data.schedule) === "1" || data.zone || data.zones || data.geofences || /\d/.test(String(r.schedules ?? ""))) return "has a schedule or zone";
         return null;
       };
       const has = new Set(theirs.filter((r) => wa(r) && !keepReason(r)).map((r) => JSON.stringify(kindOf(r))));
