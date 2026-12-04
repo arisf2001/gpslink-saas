@@ -131,14 +131,14 @@ export function manageTools(scope: Scope, users: number[] | null, actorId: numbe
       if (users && !(await scopedAccount(id, users))) return notYours;
       return withGpswoxDb(async (conn) => {
         const [rows] = await conn.query<RowDataPacket[]>(
-          `SELECT a.id, a.name, a.type, a.active, a.notifications, u.email FROM alerts a JOIN users u ON u.id = a.user_id
+          `SELECT a.id, a.name, a.type, a.active, a.notifications, a.user_id, u.email, u.phone_number FROM alerts a JOIN users u ON u.id = a.user_id
             WHERE (a.id IN (SELECT alert_id FROM alert_device WHERE device_id = ?) OR (a.for_all_user_devices = 1 AND a.user_id IN (SELECT user_id FROM user_device_pivot WHERE device_id = ?)))
               AND ${inList("a.user_id", users)} ORDER BY a.id LIMIT 40`,
           [id, id],
         );
         return {
           alerts: rows.map((r) => {
-            return { alert_id: r.id, name: r.name, type: r.type, active: !!r.active, sends_to_whatsapp: sendsWhatsApp(JSON.parse(String(r.notifications || "{}")) as Notes), account: r.email };
+            return { alert_id: r.id, name: r.name, type: r.type, active: !!r.active, sends_to_whatsapp: sendsWhatsApp(JSON.parse(String(r.notifications || "{}")) as Notes), account: r.email, is_your_own_account: Number(r.user_id) === actorId, whatsapp_goes_to: r.phone_number ? `…${String(r.phone_number).replace(/\D/g, "").slice(-4)}` : "the WhatsApp linked to that account" };
           }),
         };
       });
