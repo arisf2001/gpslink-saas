@@ -7,7 +7,7 @@ import { createRedZone, deleteRedZone, listRedZones, MAX_ZONE_KM, zoneDevices, z
 import { CUT_SPEED_KMH } from "../border-zones";
 import { deviceStatuses } from "../device-status";
 import { withGpswoxDb } from "../gpswox";
-import { inList, manageTools, needsConfirmation, ownerApproved, scopedAccount, scopeUsers, type Scope } from "./manage";
+import { inList, manageTools, needsConfirmation, ownerApproved, scopedAccount, scopeUsers, sendsWhatsApp, type Scope } from "./manage";
 import { statusLabel } from "../sim/carriers";
 import type { RowDataPacket } from "mysql2/promise";
 import { colorName, matchesVehicle, typeName, vehicleProfiles, type VehicleProfile } from "../vehicle-profile";
@@ -524,7 +524,7 @@ export async function chat(input: { user: AiUser; conversationId: string | null;
         if (r.type === "ignition") return [String(data.state) === "1" ? "ignition_on" : String(data.state) === "2" ? "ignition_off" : "ignition", 0];
         return null;
       };
-      const wa = (r: RowDataPacket) => String((JSON.parse(String(r.notifications || "{}")) as Record<string, { active?: unknown }>).whatsapp?.active) === "1";
+      const wa = (r: RowDataPacket) => sendsWhatsApp(JSON.parse(String(r.notifications || "{}")));
       const has = new Set(theirs.map((r) => JSON.stringify(kindOf(r))));
       const moving = mine.filter((r) => wa(r) && kindOf(r));
       if (!moving.length) return { status: "nothing_to_move", note: "None of his active alerts on this vehicle go to WhatsApp; the client's alerts stay as they are", client_alerts: theirs.map((r) => r.name) };

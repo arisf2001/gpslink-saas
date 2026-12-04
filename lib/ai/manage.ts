@@ -50,7 +50,7 @@ export async function scopedAccount(deviceId: number, users: number[] | null, ex
 const ourHook = (input: unknown) => typeof input === "string" && input.includes("/api/gpswox/alert?");
 type Notes = Record<string, { active?: string | number; input?: string }>;
 // WhatsApp = track's "Notificación WhatsApp" option (older alerts used a webhook to GPS Link).
-const sendsWhatsApp = (n: Notes) => String(n.whatsapp?.active) === "1" || (String(n.webhook?.active) === "1" && ourHook(n.webhook?.input));
+export const sendsWhatsApp = (n: Notes) => String(n.whatsapp?.active) === "1" || (String(n.webhook?.active) === "1" && ourHook(n.webhook?.input));
 
 // Admin tools: the owner sees and changes every account; a white label only its own clients.
 export function manageTools(scope: Scope, users: number[] | null, actorId: number, message: string): Record<string, Tool> {
