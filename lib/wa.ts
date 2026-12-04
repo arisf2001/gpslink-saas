@@ -221,8 +221,9 @@ export async function handleIncoming(companyId: string, phone: string, text: str
   const first = companyId === META_WA && (!fresh?.conversationId || Date.now() - fresh.updatedAt.getTime() > GREET_AFTER_MS);
   const onFile = first ? await customerName(user.userId).catch(() => null) : null;
   const greet = first ? (onFile?.first ?? (await firstName(user.userId, opts.name))) : null;
-  const askName = first && onFile === null;
   const admin = owner && waNumber(phone) === waNumber(BRAND.ownerWhatsApp) && (await isAdminUser(user.userId).catch(() => false));
+  // The owner is not asked for his name: his first message is usually an order to carry out.
+  const askName = first && onFile === null && !admin;
   const result = await chat({ user, conversationId: greet === null ? link.conversationId : null, message, lang: "es", deviceId: null, channel: "whatsapp", spoken: opts.voice, greet, askName, admin });
   await prisma.waLink.update({
     where: { id: link.id },
