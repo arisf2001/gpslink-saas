@@ -36,6 +36,7 @@ const TOOLS = [
   { type: "function", function: { name: "create_alert", description: "Create an alert (notification) for one vehicle, sent to the app and WhatsApp of the vehicle's account: movement (starts moving), overspeed (above speed_kmh), stop (stopped longer than minutes), ignition_on (engine turned on), ignition_off (turned off), ignition (both), offline (not reporting longer than minutes) or sos.", parameters: { type: "object", properties: { device_id: { type: "integer" }, kind: { type: "string", enum: ["movement", "overspeed", "stop", "ignition_on", "ignition_off", "ignition", "offline", "sos"] }, speed_kmh: { type: "number" }, minutes: { type: "number" }, for_me: { type: "boolean", description: "ADMIN ONLY: true only when he says the alert is for himself; otherwise an alert on a client's vehicle goes to that client" } }, required: ["device_id", "kind"], additionalProperties: false } } },
   { type: "function", function: { name: "list_alerts", description: "ADMIN ONLY: alerts (notifications) set on one vehicle in its accounts: id, type, on/off and whether it goes to WhatsApp.", parameters: { type: "object", properties: { device_id: { type: "integer" } }, required: ["device_id"], additionalProperties: false } } },
   { type: "function", function: { name: "update_alert", description: "ADMIN ONLY: turn an existing alert on or off (active) and/or send it to the client's WhatsApp (whatsapp). Alert id from list_alerts.", parameters: { type: "object", properties: { alert_id: { type: "integer" }, active: { type: "boolean" }, whatsapp: { type: "boolean" } }, required: ["alert_id"], additionalProperties: false } } },
+  { type: "function", function: { name: "move_alerts_to_client", description: "ADMIN ONLY: when he says a client's vehicle alerts reach him instead of the client: copies his own WhatsApp alerts on that vehicle into the client's account (app and WhatsApp of the client) and turns his copies off, in one step.", parameters: { type: "object", properties: { device_id: { type: "integer" } }, required: ["device_id"], additionalProperties: false } } },
   { type: "function", function: { name: "system_summary", description: "ADMIN ONLY: state of the system: devices (total, online, not reporting over 1 day, memberships expired / expiring in 7 days), client accounts, and for the owner also white labels, SIM cards and unpaid invoices.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
   { type: "function", function: { name: "vehicles_report", description: "ADMIN ONLY: list of vehicles that are offline (not reporting for more than hours, default 24), whose membership expired, or expiring within days (default 7), with their account.", parameters: { type: "object", properties: { filter: { type: "string", enum: ["offline", "expired", "expiring"] }, hours: { type: "number" }, days: { type: "number" } }, required: ["filter"], additionalProperties: false } } },
   { type: "function", function: { name: "save_customer_name", description: "Save the customer's first and last name on their account when it is missing (only when they tell you their name). It cannot change email or phone.", parameters: { type: "object", properties: { first_name: { type: "string" }, last_name: { type: "string" } }, required: ["first_name"], additionalProperties: false } } },
@@ -60,7 +61,7 @@ function localNow(): string {
   return new Date().toLocaleString("sv-SE", { timeZone: "America/Santo_Domingo" }).slice(0, 16);
 }
 
-const ADMIN_RULE = "\nYou are talking to the platform OWNER (administrator) from his own number. He can ask about any client or vehicle on the whole platform (list_vehicles and get_vehicle cover every account) and change accounts: use find_clients and client_vehicles to look up, set_client_active and extend_membership to change, then say exactly what changed. When he gives an order, carry it out yourself with the tools (after his confirmation when a tool asks for it); never tell him how to do it in the platform. Alerts on a client's vehicle go to the client's account, app and WhatsApp; if he says alerts went to him instead of the client, call list_alerts: alerts in the client's account (account_kind 'client'; a distributor's or admin's account is not the client's) reach the client's number (whatsapp_goes_to) only when sends_to_whatsapp is true (turn it on with update_alert when it is false); only his own copies (is_your_own_account true) are turned off with update_alert, and any alert the client lacks is created for him with create_alert; propose all of it at once instead of asking what he wants. If nothing needs changing, say where each alert goes. Engine commands still need his PIN. Never delete devices or accounts.";
+const ADMIN_RULE = "\nYou are talking to the platform OWNER (administrator) from his own number. He can ask about any client or vehicle on the whole platform (list_vehicles and get_vehicle cover every account) and change accounts: use find_clients and client_vehicles to look up, set_client_active and extend_membership to change, then say exactly what changed. When he gives an order, carry it out yourself with the tools (after his confirmation when a tool asks for it); never tell him how to do it in the platform. Alerts on a client's vehicle go to the client's account, app and WhatsApp; if he says alerts went to him instead of the client, call move_alerts_to_client for that vehicle; otherwise to review alerts call list_alerts: alerts in the client's account (account_kind 'client'; a distributor's or admin's account is not the client's) reach the client's number (whatsapp_goes_to) only when sends_to_whatsapp is true (turn it on with update_alert when it is false); only his own copies (is_your_own_account true) are turned off with update_alert, and any alert the client lacks is created for him with create_alert; propose all of it at once instead of asking what he wants. If nothing needs changing, say where each alert goes. Engine commands still need his PIN. Never delete devices or accounts.";
 const COMPANY_RULE = "\nYou are talking to the administrator of this white label in his company panel. He can only see and change HIS OWN clients' accounts and vehicles (list_vehicles and get_vehicle cover all of them); if something is not found, say it is not among his clients. Never mention other companies.";
 const MANAGE_RULE = "\nAdmin work: to set a notification on a client's vehicle (e.g. 'activa la notificación de encendido al camión'), find the vehicle with list_vehicles and call create_alert (ignition_on for encendido, ignition_off for apagado); it goes to that client's app and WhatsApp. When asked which alerts or notifications a vehicle has, call list_alerts (not get_vehicle). Use update_alert to turn existing alerts on/off or send them to WhatsApp. For questions about the system use system_summary, and vehicles_report for lists (offline, expired, expiring). Looking things up (list_alerts, system_summary, vehicles_report, find_clients, client_vehicles) never needs confirmation. For a change, call its tool right away without asking first: the tool itself returns needs_owner_confirmation; then repeat exactly what will change and wait for his yes, and after his yes call the same tool again with the same values. Only offer actions you have tools for. Never delete anything and never change emails or phone numbers.";
 
@@ -499,6 +500,51 @@ export async function chat(input: { user: AiUser; conversationId: string | null;
     return { vehicle: v.name, amount: formatMoney(renewal.amountCents, renewal.currency), includes_reactivation: renewal.reactivation, payment_url: url, after_payment: `The membership renews for 1 year as soon as the payment is confirmed. ${renewal.reactivation ? REACTIVATION_NOTE : ""}`.trim() };
   };
   if (manage) Object.assign(tools, manageTools(manage, manageUsers, user.userId, input.message));
+  if (manage) {
+    tools.move_alerts_to_client = async ({ device_id }) => {
+      const v = await find(Number(device_id));
+      if (!v) return { error: "Vehicle not found" };
+      const client = await scopedAccount(v.id, manageUsers, user.userId);
+      const { userApiHash } = await import("../gpswox");
+      const hash = client ? await userApiHash(client).catch(() => null) : null;
+      if (!client || !hash) return { error: "This vehicle has no active client account besides his" };
+      const [mine, theirs] = await withGpswoxDb(async (conn) => {
+        const q = "SELECT id, type, name, data, notifications FROM alerts WHERE user_id = ? AND active = 1 AND id IN (SELECT alert_id FROM alert_device WHERE device_id = ?) ORDER BY id";
+        const [a] = await conn.query<RowDataPacket[]>(q, [user.userId, v.id]);
+        const [b] = await conn.query<RowDataPacket[]>(q, [client, v.id]);
+        return [a, b];
+      });
+      const kindOf = (r: RowDataPacket): [gps.AlertKind, number] | null => {
+        const data = JSON.parse(String(r.data || "{}")) as Record<string, unknown>;
+        if (r.type === "move_start") return ["movement", 0];
+        if (r.type === "overspeed") return ["overspeed", Number(data.overspeed)];
+        if (r.type === "stop_duration") return ["stop", Number(data.stop_duration)];
+        if (r.type === "offline_duration") return ["offline", Number(data.offline_duration)];
+        if (r.type === "sos") return ["sos", 0];
+        if (r.type === "ignition") return [String(data.state) === "1" ? "ignition_on" : String(data.state) === "2" ? "ignition_off" : "ignition", 0];
+        return null;
+      };
+      const wa = (r: RowDataPacket) => String((JSON.parse(String(r.notifications || "{}")) as Record<string, { active?: unknown }>).whatsapp?.active) === "1";
+      const has = new Set(theirs.map((r) => JSON.stringify(kindOf(r))));
+      const moving = mine.filter((r) => wa(r) && kindOf(r));
+      if (!moving.length) return { status: "nothing_to_move", note: "None of his active alerts on this vehicle go to WhatsApp; the client's alerts stay as they are", client_alerts: theirs.map((r) => r.name) };
+      const action = `Move to the client's account (user ${client}) and turn off in yours: ${moving.map((r) => `${r.id} "${r.name}"`).join(", ")} on ${v.name}`;
+      if (!ownerApproved(user.userId, action, input.message)) return needsConfirmation(action);
+      const moved: string[] = [];
+      const failed: string[] = [];
+      for (const r of moving) {
+        const [k, value] = kindOf(r)!;
+        if (!has.has(JSON.stringify([k, value]))) {
+          const ignition = k.startsWith("ignition") ? await ensureIgnition(v.id) : null;
+          const made = ignition === "failed" || ignition === "no_signal" ? { ok: false } : await gps.addAlert(hash, v.id, k, String(r.name).slice(0, 90), value);
+          if (!made.ok) { failed.push(String(r.name)); continue; }
+        }
+        await withGpswoxDb((conn) => conn.query("UPDATE alerts SET active = 0 WHERE id = ? AND user_id = ?", [r.id, user.userId]));
+        moved.push(String(r.name));
+      }
+      return { status: "moved", vehicle: v.name, now_in_client_account_and_his_copy_off: moved, could_not_move_his_copy_kept: failed, delivery: "the client's app and WhatsApp" };
+    };
+  }
   if (channel === "whatsapp") {
     tools.activate_device = async ({ imei, model, name }) => {
       const code = String(imei ?? "").replace(/\D/g, "");
