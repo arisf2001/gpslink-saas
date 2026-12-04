@@ -33,7 +33,7 @@ const MAX_ROUNDS = 6;
 const TOOLS = [
   { type: "function", function: { name: "list_vehicles", description: "List the customer's vehicles with status, make, model, year, color, type and nickname. Use it to find a vehicle by name, plate, nickname, color, make, model or type (e.g. 'la jeepeta', 'el carro rojo', 'el Toyota').", parameters: { type: "object", properties: { search: { type: "string", description: "Optional filter: name, plate, nickname, color, make, model or type, in the customer's words" } }, additionalProperties: false } } },
   { type: "function", function: { name: "get_vehicle", description: "Current location, address, speed, ignition and last report of one vehicle.", parameters: { type: "object", properties: { device_id: { type: "integer" } }, required: ["device_id"], additionalProperties: false } } },
-  { type: "function", function: { name: "create_alert", description: "Create an alert (notification) for one vehicle, sent to the app and WhatsApp of the vehicle's account: movement (starts moving), overspeed (above speed_kmh), stop (stopped longer than minutes), ignition_on (engine turned on), ignition_off (turned off), ignition (both), offline (not reporting longer than minutes) or sos.", parameters: { type: "object", properties: { device_id: { type: "integer" }, kind: { type: "string", enum: ["movement", "overspeed", "stop", "ignition_on", "ignition_off", "ignition", "offline", "sos"] }, speed_kmh: { type: "number" }, minutes: { type: "number" } }, required: ["device_id", "kind"], additionalProperties: false } } },
+  { type: "function", function: { name: "create_alert", description: "Create an alert (notification) for one vehicle, sent to the app and WhatsApp of the vehicle's account: movement (starts moving), overspeed (above speed_kmh), stop (stopped longer than minutes), ignition_on (engine turned on), ignition_off (turned off), ignition (both), offline (not reporting longer than minutes) or sos.", parameters: { type: "object", properties: { device_id: { type: "integer" }, kind: { type: "string", enum: ["movement", "overspeed", "stop", "ignition_on", "ignition_off", "ignition", "offline", "sos"] }, speed_kmh: { type: "number" }, minutes: { type: "number" }, for_me: { type: "boolean", description: "ADMIN ONLY: true only when he says the alert is for himself; otherwise an alert on a client's vehicle goes to that client" } }, required: ["device_id", "kind"], additionalProperties: false } } },
   { type: "function", function: { name: "list_alerts", description: "ADMIN ONLY: alerts (notifications) set on one vehicle in its accounts: id, type, on/off and whether it goes to WhatsApp.", parameters: { type: "object", properties: { device_id: { type: "integer" } }, required: ["device_id"], additionalProperties: false } } },
   { type: "function", function: { name: "update_alert", description: "ADMIN ONLY: turn an existing alert on or off (active) and/or send it to the client's WhatsApp (whatsapp). Alert id from list_alerts.", parameters: { type: "object", properties: { alert_id: { type: "integer" }, active: { type: "boolean" }, whatsapp: { type: "boolean" } }, required: ["alert_id"], additionalProperties: false } } },
   { type: "function", function: { name: "system_summary", description: "ADMIN ONLY: state of the system: devices (total, online, not reporting over 1 day, memberships expired / expiring in 7 days), client accounts, and for the owner also white labels, SIM cards and unpaid invoices.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
@@ -60,7 +60,7 @@ function localNow(): string {
   return new Date().toLocaleString("sv-SE", { timeZone: "America/Santo_Domingo" }).slice(0, 16);
 }
 
-const ADMIN_RULE = "\nYou are talking to the platform OWNER (administrator) from his own number. He can ask about any client or vehicle on the whole platform (list_vehicles and get_vehicle cover every account) and change accounts: use find_clients and client_vehicles to look up, set_client_active and extend_membership to change, then say exactly what changed. Engine commands still need his PIN. Never delete devices or accounts.";
+const ADMIN_RULE = "\nYou are talking to the platform OWNER (administrator) from his own number. He can ask about any client or vehicle on the whole platform (list_vehicles and get_vehicle cover every account) and change accounts: use find_clients and client_vehicles to look up, set_client_active and extend_membership to change, then say exactly what changed. When he gives an order, carry it out yourself with the tools (after his confirmation when a tool asks for it); never tell him how to do it in the platform. Alerts on a client's vehicle go to the client's account, app and WhatsApp; if he says alerts went to him instead of the client, create them for the client with create_alert and turn his copies off with list_alerts and update_alert. Engine commands still need his PIN. Never delete devices or accounts.";
 const COMPANY_RULE = "\nYou are talking to the administrator of this white label in his company panel. He can only see and change HIS OWN clients' accounts and vehicles (list_vehicles and get_vehicle cover all of them); if something is not found, say it is not among his clients. Never mention other companies.";
 const MANAGE_RULE = "\nAdmin work: to set a notification on a client's vehicle (e.g. 'activa la notificación de encendido al camión'), find the vehicle with list_vehicles and call create_alert (ignition_on for encendido, ignition_off for apagado); it goes to that client's app and WhatsApp. When asked which alerts or notifications a vehicle has, call list_alerts (not get_vehicle). Use update_alert to turn existing alerts on/off or send them to WhatsApp. For questions about the system use system_summary, and vehicles_report for lists (offline, expired, expiring). Looking things up (list_alerts, system_summary, vehicles_report, find_clients, client_vehicles) never needs confirmation. For a change, call its tool right away without asking first: the tool itself returns needs_owner_confirmation; then repeat exactly what will change and wait for his yes, and after his yes call the same tool again with the same values. Only offer actions you have tools for. Never delete anything and never change emails or phone numbers.";
 
@@ -444,7 +444,7 @@ export async function chat(input: { user: AiUser; conversationId: string | null;
     return { ...zoneInfo(zone), status: await pinStatus() };
   };
   tools.delete_red_zone = async ({ zone_id }) => ((await deleteRedZone(user, String(zone_id))) ? { status: "deleted" } : { error: "Red zone not found" });
-  tools.create_alert = async ({ device_id, kind, speed_kmh, minutes }) => {
+  tools.create_alert = async ({ device_id, kind, speed_kmh, minutes, for_me }) => {
     const v = await find(Number(device_id));
     if (!v) return { error: "Vehicle not found among the customer's vehicles" };
     const k: gps.AlertKind = (gps.ALERT_KINDS as readonly string[]).includes(String(kind)) ? (kind as gps.AlertKind) : "movement";
@@ -458,11 +458,13 @@ export async function chat(input: { user: AiUser; conversationId: string | null;
       offline: [`Sin reportar más de ${value} min`, `Not reporting over ${value} min`], sos: ["SOS", "SOS"],
     };
     const label = t(lang, ...labels[k]);
-    // A client's vehicle (admin assistant): the alert goes in the client's own account, so it reaches the client's app and WhatsApp.
+    // A client's vehicle (admin assistant): the alert goes in the client's own account, so it reaches the client's app and WhatsApp,
+    // even when the vehicle is also in the admin's account (unless he says it is for him).
     let target = { hash: user.hash, userId: user.userId };
     const own = await isOwn(v.id);
-    if (!own) {
-      const account = manage ? await scopedAccount(v.id, manageUsers) : null;
+    const client = manage && for_me !== true ? await scopedAccount(v.id, manageUsers, user.userId) : null;
+    if (!own || client) {
+      const account = client ?? (manage ? await scopedAccount(v.id, manageUsers) : null);
       const { userApiHash } = await import("../gpswox");
       const hash = account ? await userApiHash(account).catch(() => null) : null;
       if (!account || !hash) return { error: "This vehicle's client account is not active or not among your clients" };

@@ -37,11 +37,11 @@ export const inList = (col: string, ids: number[] | null) => (ids ? (ids.length 
 const devicesOf = (ids: number[] | null) => (ids ? `AND d.id IN (SELECT device_id FROM user_device_pivot WHERE ${inList("user_id", ids)})` : "");
 
 // The client account a device belongs to (a client before a dealer or an admin), within the scope.
-export async function scopedAccount(deviceId: number, users: number[] | null): Promise<number | null> {
+export async function scopedAccount(deviceId: number, users: number[] | null, exclude = 0): Promise<number | null> {
   return withGpswoxDb(async (conn) => {
     const [rows] = await conn.query<RowDataPacket[]>(
-      `SELECT p.user_id FROM user_device_pivot p JOIN users u ON u.id = p.user_id WHERE p.device_id = ? AND ${inList("p.user_id", users)} ORDER BY u.group_id = 2 DESC, u.group_id DESC, p.user_id LIMIT 1`,
-      [deviceId],
+      `SELECT p.user_id FROM user_device_pivot p JOIN users u ON u.id = p.user_id WHERE p.device_id = ? AND p.user_id <> ? AND ${inList("p.user_id", users)} ORDER BY u.group_id = 2 DESC, u.group_id DESC, p.user_id LIMIT 1`,
+      [deviceId, exclude],
     );
     return rows[0] ? Number(rows[0].user_id) : null;
   }).catch(() => null);
