@@ -509,7 +509,8 @@ export async function chat(input: { user: AiUser; conversationId: string | null;
       const hash = client ? await userApiHash(client).catch(() => null) : null;
       if (!client || !hash) return { error: "This vehicle has no active client account besides his" };
       const [mine, theirs] = await withGpswoxDb(async (conn) => {
-        const q = "SELECT id, type, name, data, notifications FROM alerts WHERE user_id = ? AND active = 1 AND id IN (SELECT alert_id FROM alert_device WHERE device_id = ?) ORDER BY id";
+        const q = `SELECT a.id, a.type, a.name, a.data, a.notifications, a.schedules, a.for_all_user_devices, (SELECT COUNT(*) FROM alert_device x WHERE x.alert_id = a.id) AS devices
+          FROM alerts a WHERE a.user_id = ? AND a.active = 1 AND (a.id IN (SELECT alert_id FROM alert_device WHERE device_id = ?) OR a.for_all_user_devices = 1) ORDER BY a.id`;
         const [a] = await conn.query<RowDataPacket[]>(q, [user.userId, v.id]);
         const [b] = await conn.query<RowDataPacket[]>(q, [client, v.id]);
         return [a, b];
@@ -525,9 +526,19 @@ export async function chat(input: { user: AiUser; conversationId: string | null;
         return null;
       };
       const wa = (r: RowDataPacket) => sendsWhatsApp(JSON.parse(String(r.notifications || "{}")));
-      const has = new Set(theirs.map((r) => JSON.stringify(kindOf(r))));
-      const moving = mine.filter((r) => wa(r) && kindOf(r));
-      if (!moving.length) return { status: "nothing_to_move", note: "None of his active alerts on this vehicle go to WhatsApp; the client's alerts stay as they are", client_alerts: theirs.map((r) => r.name) };
+      // Only alerts on this one vehicle with no schedule or zone are copied as they are; the rest are left alone and named.
+      const keepReason = (r: RowDataPacket) => {
+        const data = JSON.parse(String(r.data || "{}")) as Record<string, unknown>;
+        if (Number(r.for_all_user_devices) === 1) return "covers his whole fleet";
+        if (Number(r.devices) > 1) return "also covers other vehicles";
+        if (String(data.schedule) === "1" || data.zone || data.zones || data.geofences || /\d/.test(String(r.schedules ?? ""))) return "has a schedule or zone";
+        return null;
+      };
+      const has = new Set(theirs.filter((r) => wa(r) && !keepReason(r)).map((r) => JSON.stringify(kindOf(r))));
+      const candidates = mine.filter((r) => wa(r) && kindOf(r));
+      const moving = candidates.filter((r) => !keepReason(r));
+      const kept = candidates.filter((r) => keepReason(r)).map((r) => `${r.name} (${keepReason(r)})`);
+      if (!moving.length) return { status: "nothing_to_move", note: "None of his active WhatsApp alerts on this vehicle can be moved as they are; the client's alerts stay as they are", kept_in_his_account: kept, client_alerts: theirs.map((r) => r.name) };
       const action = `Move to the client's account (user ${client}) and turn off in yours: ${moving.map((r) => `${r.id} "${r.name}"`).join(", ")} on ${v.name}`;
       if (!ownerApproved(user.userId, action, input.message)) return needsConfirmation(action);
       const moved: string[] = [];
@@ -542,7 +553,7 @@ export async function chat(input: { user: AiUser; conversationId: string | null;
         await withGpswoxDb((conn) => conn.query("UPDATE alerts SET active = 0 WHERE id = ? AND user_id = ?", [r.id, user.userId]));
         moved.push(String(r.name));
       }
-      return { status: "moved", vehicle: v.name, now_in_client_account_and_his_copy_off: moved, could_not_move_his_copy_kept: failed, delivery: "the client's app and WhatsApp" };
+      return { status: "moved", vehicle: v.name, now_in_client_account_and_his_copy_off: moved, could_not_move_his_copy_kept: failed, kept_in_his_account: kept, delivery: "the client's app and WhatsApp" };
     };
   }
   if (channel === "whatsapp") {
